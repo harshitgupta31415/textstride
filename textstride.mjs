@@ -44,5 +44,53 @@ export async function createTextstride(source = new URL('./textstride.wasm', imp
     return labels.map((label,index)=>({label,index,distance:distance(query,label,cutoff)}))
       .filter(item=>item.distance<=cutoff).sort((a,b)=>a.distance-b.distance||a.index-b.index)
   }
-  return {distance,rank}
+
+  function index(labels) {
+    if(!Array.isArray(labels)||labels.length>1000000)throw RangeError('Expected up to one million labels')
+    const catalog=Array.from(labels),ends=new Uint32Array(catalog.length)
+    let size=0
+    for(const [i,label] of catalog.entries()){
+      if(typeof label!=='string'||label.length>8192)throw TypeError('Invalid label at '+i)
+      size+=bytes(label).length
+      if(size>24*1024*1024)throw RangeError('Catalog exceeds 24 MiB')
+      ends[i]=size
+    }
+    const offset=Math.ceil(size/4)*4,n=ends.length,capacity=offset+8*n+4
+    const p=e.blood_alloc(capacity,16)
+    if(!p)throw RangeError('Cannot allocate index')
+    const buckets=new Map()
+    try{
+      new Uint8Array(e.memory.buffer,p,size).set(bytes(catalog.join('')))
+      new Uint32Array(e.memory.buffer,p+offset,n).set(ends)
+      const target=p+offset+4*n
+      if(e.ts_lengths(p,size,p+offset,n,target,n)!==n)throw RangeError('Invalid catalog length')
+      const lengths=new Uint32Array(e.memory.buffer,target,n)
+      for(let i=0;i<n;i++){
+        const key=lengths[i]
+        if(!buckets.has(key))buckets.set(key,[])
+        buckets.get(key).push(i)
+      }
+    }finally{e.blood_free(p,capacity)}
+    function search(query,{cutoff=3,limit=10}={}){
+      if(typeof query!=='string'||query.length>8192||!query.isWellFormed()||
+        !Number.isInteger(cutoff)||cutoff<0||cutoff>4096||!Number.isSafeInteger(limit)||limit<1)
+        throw TypeError('Invalid search options')
+      const width=Array.from(query).length
+      if(width>4096)throw RangeError('Query exceeds 4096 scalars')
+      let evaluated=0
+      const hits=[]
+      for(const [length,ids] of buckets){
+        if(Math.abs(length-width)>cutoff)continue
+        for(const index of ids){
+          const label=catalog[index],score=distance(query,label,cutoff)
+          evaluated++
+          if(score<=cutoff)hits.push({label,index,distance:score})
+        }
+      }
+      hits.sort((a,b)=>a.distance-b.distance||a.index-b.index)
+      return {matches:hits.slice(0,limit),evaluated,skipped:n-evaluated}
+    }
+    return {search,size:n}
+  }
+  return {distance,rank,index}
 }
