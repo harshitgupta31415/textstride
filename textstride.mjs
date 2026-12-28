@@ -90,7 +90,28 @@ export async function createTextstride(source = new URL('./textstride.wasm', imp
       hits.sort((a,b)=>a.distance-b.distance||a.index-b.index)
       return {matches:hits.slice(0,limit),evaluated,skipped:n-evaluated}
     }
-    return {search,size:n}
+    const packed=bytes(catalog.join(''))
+    function top(query,{cutoff=3,limit=10}={}){
+      if(!Number.isInteger(cutoff)||cutoff<0||cutoff>4096||!Number.isInteger(limit)||
+        limit<1||limit>1024||typeof query!=='string'||query.length>8192)throw RangeError('Invalid query options')
+      const needle=bytes(query),dest=offset+4*n,total=dest+8*limit+needle.length
+      const base=e.blood_alloc(total,16)
+      if(!base)throw RangeError('Cannot allocate rank buffer')
+      try{
+        new Uint8Array(e.memory.buffer,base,size).set(packed)
+        new Uint32Array(e.memory.buffer,base+offset,n).set(ends)
+        const q=base+dest+8*limit
+        new Uint8Array(e.memory.buffer,q,needle.length).set(needle)
+        const count=e.ts_top(q,needle.length,base,size,base+offset,n,cutoff,limit,base+dest,limit*2)
+        if(count<0)throw RangeError('Invalid catalog or query')
+        const pairs=new Uint32Array(e.memory.buffer,base+dest,count*2)
+        return Array.from({length:count},(_,i)=>{
+          const index=pairs[2*i]
+          return {index,label:catalog[index],distance:pairs[2*i+1]}
+        })
+      }finally{e.blood_free(base,total)}
+    }
+    return {search,top,size:n}
   }
   return {distance,rank,index}
 }
