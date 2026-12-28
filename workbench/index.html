@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reconcile product labels · Textstride · Bloodstride Labs</title>
+<meta name="description" content="Compare imported names with your approved catalog. Flag ties for human review and export a decision queue without changing the original text."><meta name="theme-color" content="#15080b">
+<link rel="stylesheet" href="./lab.css"><script type="module" src="./app.mjs"></script></head>
+<body>
+<header><a class="brand" href="../">Textstride</a>
+<nav><a href="https://bloodstride-labs.vercel.app/docs/textstride/">Guide</a><a href="https://github.com/Bloodstride-Labs/textstride">GitHub ↗</a></nav></header>
+<main>
+<div class="hero"><div class="tag">Bloodstride Labs / Textstride</div><h1>Reconcile product labels</h1><p>Compare imported names with your approved catalog. Flag ties for human review and export a decision queue without changing the original text.</p><div aria-hidden="true" class="orbit"><i style="--i:-11"></i><i style="--i:-10"></i><i style="--i:-9"></i><i style="--i:-8"></i><i style="--i:-7"></i><i style="--i:-6"></i><i style="--i:-5"></i><i style="--i:-4"></i><i style="--i:-3"></i><i style="--i:-2"></i><i style="--i:-1"></i><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i><i style="--i:4"></i><i style="--i:5"></i><i style="--i:6"></i><i style="--i:7"></i><i style="--i:8"></i><i style="--i:9"></i><i style="--i:10"></i><i style="--i:11"></i></div></div>
+<div class="grid">
+<section><div class="bar"><h2>Input</h2><button class="quiet" id="reset">Reset sample</button></div>
+<p class="hint">Use one label per line. Matching normalizes case, spaces and Unicode. Up to 250,000 label comparisons.</p>
+<div id="inputs"></div><div class="tools"><button class="primary" id="run">Match labels</button><button id="stop" hidden>Cancel</button></div></section>
+<section><div class="bar"><h2>Results</h2><span class="tag">Textstride</span></div>
+<p role="status" id="status">Loading sample…</p>
+<div id="output" hidden><div class="metrics" id="metrics"></div>
+<canvas id="visual" aria-label="Result visualization" hidden></canvas>
+<div id="table" tabindex="0" aria-label="Result preview"></div><pre id="raw"></pre><div class="tools" id="downloads"></div></div>
+</section></div>
+</main>
+<footer><span>Local processing · No upload</span><a href="https://bloodstride-labs.vercel.app/#projects">All projects</a><a href="https://bloodstride-labs.vercel.app/contribute/?project=textstride">Contribute →</a></footer>
+</body></html>
