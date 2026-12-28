@@ -113,5 +113,102 @@ export async function createTextstride(source = new URL('./textstride.wasm', imp
     }
     return {search,top,size:n}
   }
-  return {distance,rank,index}
+
+  function reconcile(labels,queries,{cutoff=2,margin=1,maxPairs=1000000}={}){
+    const valid=v=>typeof v==='string'&&v.length<=1024&&v.isWellFormed()&&v.trim().length>0
+    if(!Array.isArray(labels)||!Array.isArray(queries)||!labels.length||
+       labels.length>100000||queries.length>100000||!Number.isSafeInteger(maxPairs)||maxPairs<1||
+       labels.length*queries.length>maxPairs||!Array.from(labels).every(valid)||!Array.from(queries).every(valid)||
+       !Number.isInteger(cutoff)||cutoff<0||cutoff>100||!Number.isInteger(margin)||margin<1||margin>100)
+      throw RangeError('Check labels and reconciliation budget')
+    const normalize=s=>s.trim().replace(/\s+/gu,' ').normalize('NFC').toLowerCase()
+    const lookup=index(labels.map(normalize))
+    return queries.map((query,row)=>{
+      const ranked=lookup.top(normalize(query),{cutoff:cutoff+margin-1,limit:2})
+      const candidates=ranked.map(({index,distance})=>({index,label:labels[index],distance}))
+      const [best,next]=candidates
+      if(!best||best.distance>cutoff)return {row,query,status:'unmatched',index:null,candidates:[]}
+      const gap=next?next.distance-best.distance:null
+      const ambiguous=gap!==null&&gap<margin
+      return {row,query,status:ambiguous?'review':'matched',index:ambiguous?null:best.index,candidates}
+    })
+  }
+
+  function duplicateGroups(labels,{cutoff=1,maxPairs=250000}={}){
+    if(!Array.isArray(labels)||labels.length>100000||!Number.isInteger(cutoff)||cutoff<0||cutoff>16||
+       !Number.isSafeInteger(maxPairs)||maxPairs<0)throw RangeError('Invalid grouping budget')
+    const parent=Uint32Array.from(labels.keys())
+    const find=i=>{
+      while(i!==parent[i]){parent[i]=parent[parent[i]];i=parent[i]}
+      return i
+    }
+    const bins=new Map(),exact=new Map()
+    let comparisons=0
+    for(const [i,label] of labels.entries()){
+      if(typeof label!=='string'||!label.trim()||!label.isWellFormed()||label.length>1024)
+        throw TypeError('Invalid label at row '+i)
+      const key=label.trim().replace(/\s+/gu,' ').normalize('NFC').toLowerCase()
+      if(exact.has(key)){parent[i]=find(exact.get(key));continue}
+      const size=Array.from(key).length
+      if(cutoff)for(let n=size-cutoff;n<=size+cutoff;n++){
+        for(const [other,j] of bins.get(n)??[]){
+          if(++comparisons>maxPairs)throw RangeError('Comparison budget exceeded')
+          if(distance(key,other,cutoff)<=cutoff){
+            const a=find(i),b=find(j)
+            parent[Math.max(a,b)]=Math.min(a,b)
+          }
+        }
+      }
+      if(!bins.has(size))bins.set(size,[])
+      bins.get(size).push([key,i])
+      exact.set(key,i)
+    }
+    const groups=new Map()
+    for(let i=0;i<labels.length;i++){
+      const root=find(i)
+      if(!groups.has(root))groups.set(root,[])
+      groups.get(root).push(i)
+    }
+    return {comparisons,groups:[...groups.values()]}
+  }
+
+  function linkRecords(left,right,{field,block,cutoff=2,margin=1,maxPairs=1000000}={}){
+    if(!Array.isArray(left)||!Array.isArray(right)||left.length>100000||right.length>100000||
+       typeof field!=='string'||!field||block!==undefined&&typeof block!=='string'||
+       !Number.isSafeInteger(maxPairs)||maxPairs<1||!Number.isInteger(cutoff)||cutoff<0||cutoff>100||
+       !Number.isInteger(margin)||margin<1||margin>100)throw TypeError('Invalid linkage options')
+    const buckets=new Map()
+    function assign(records,side){
+      for(const [row,record] of records.entries()){
+        if(!record||!Object.hasOwn(record,field)||typeof record[field]!=='string'||
+           !record[field].trim()||record[field].length>1024||!record[field].isWellFormed()||
+           block!==undefined&&(!Object.hasOwn(record,block)||typeof record[block]!=='string'))
+          throw TypeError('Invalid '+side+' record '+row)
+        const key=block===undefined?'':record[block]
+        if(!buckets.has(key))buckets.set(key,{left:[],right:[]})
+        buckets.get(key)[side].push(row)
+      }
+    }
+    assign(left,'left');assign(right,'right')
+    let comparisons=0
+    const rows=left.map((_,index)=>({index,status:'unmatched',right:null}))
+    const used=new Set()
+    for(const ids of buckets.values()){
+      if(!ids.left.length||!ids.right.length)continue
+      comparisons+=2*ids.left.length*ids.right.length
+      if(comparisons>maxPairs)throw RangeError('Pair budget exceeded')
+      const a=ids.left.map(i=>left[i][field]),b=ids.right.map(i=>right[i][field])
+      const forward=reconcile(b,a,{cutoff,margin,maxPairs}),reverse=reconcile(a,b,{cutoff,margin,maxPairs})
+      for(const [i,hit] of forward.entries()){
+        if(hit.status==='unmatched')continue
+        const item=rows[ids.left[i]]
+        item.candidates=hit.candidates.map(c=>({index:ids.right[c.index],distance:c.distance}))
+        if(hit.index===null||reverse[hit.index].index!==i){item.status='review';continue}
+        item.status='matched';item.right=ids.right[hit.index]
+        used.add(item.right)
+      }
+    }
+    return {rows,unmatchedRight:[...right.keys()].filter(i=>!used.has(i)),comparisons}
+  }
+  return {distance,rank,index,reconcile,duplicateGroups,linkRecords}
 }
