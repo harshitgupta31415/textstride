@@ -210,5 +210,55 @@ export async function createTextstride(source = new URL('./textstride.wasm', imp
     }
     return {rows,unmatchedRight:[...right.keys()].filter(i=>!used.has(i)),comparisons}
   }
-  return {distance,rank,index,reconcile,duplicateGroups,linkRecords}
+  function aliases(records){
+    if(!Array.isArray(records)||!records.length||records.length>50000)
+      throw RangeError('Expected 1 to 50000 entities')
+    const ids=new Set(),labels=[],owners=[]
+    const clean=value=>{
+      if(typeof value!=='string'||value.length>1024||!value.trim()||!value.isWellFormed())
+        throw TypeError('Invalid label')
+      return value.trim().replace(/\s+/gu,' ').normalize('NFC').toLowerCase()
+    }
+    let widest=1,units=0
+    for(const {id,label,aliases=[]} of records){
+      if(typeof id!=='string'||!id.trim()||ids.has(id)||!Array.isArray(aliases)||aliases.length>15)
+        throw TypeError('Use distinct string IDs and up to 15 aliases')
+      ids.add(id)
+      const seen=new Set()
+      for(const term of [label,...aliases]){
+        const key=clean(term)
+        if(seen.has(key))continue
+        seen.add(key)
+        units+=key.length
+        if(units>8000000)throw RangeError('Alias catalog is too large')
+        labels.push(key)
+        owners.push({id,label,term})
+      }
+      widest=Math.max(widest,seen.size)
+    }
+    const catalog=index(labels)
+    return Object.freeze({
+      size:ids.size,
+      resolve(query,{cutoff=2,margin=1,limit=5}={}){
+        if(!Number.isInteger(cutoff)||cutoff<0||cutoff>100||!Number.isInteger(margin)||
+           margin<1||margin>100||!Number.isInteger(limit)||limit<2||limit>64)
+          throw RangeError('Invalid resolution options')
+        // At most widest aliases can belong to any one candidate.
+        const hits=catalog.top(clean(query),{cutoff:cutoff+margin-1,limit:widest*limit})
+        const picked=new Set(),candidates=[]
+        for(const hit of hits){
+          const owner=owners[hit.index]
+          if(picked.has(owner.id))continue
+          picked.add(owner.id)
+          candidates.push({...owner,distance:hit.distance})
+          if(candidates.length===limit)break
+        }
+        const [best,next]=candidates
+        if(!best||best.distance>cutoff)return {status:'unmatched',id:null,candidates:[]}
+        const review=next&&next.distance-best.distance<margin
+        return {status:review?'review':'matched',id:review?null:best.id,candidates}
+      }
+    })
+  }
+  return {distance,rank,index,reconcile,duplicateGroups,linkRecords,aliases}
 }
